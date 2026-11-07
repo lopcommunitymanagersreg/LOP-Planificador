@@ -12,7 +12,7 @@
     "server": "node -r ./server/load-env.cjs server/index.js",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test"
+    "test": "node --test tests/backend.test.js tests/facebook.test.js tests/frontend.test.js tests/instagram.test.js tests/permissions.test.js tests/tiktok.test.js tests/workspace-selection.test.js tests/youtube.test.js"
   },
   "dependencies": {
     "better-sqlite3": "^11.10.0",

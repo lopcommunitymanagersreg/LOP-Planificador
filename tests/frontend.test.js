@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer as createNetServer } from 'node:net';
 import { basename, join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import { rm } from 'node:fs/promises';
 import react from '@vitejs/plugin-react';
 import { createServer } from 'vite';
 
@@ -328,14 +329,14 @@ test('frontend: context selection, visible verification feedback, recovery and G
     await vite.listen();
     const port = vite.httpServer.address().port;
     for (const viewport of ['1440,1000', '768,1024', '390,844']) {
-    const { stdout } = await runFile(browser, [
-      '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    const { stdout, stderr } = await runFile(browser, [
+      '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
       '--disable-background-networking', '--disable-extensions', '--no-sandbox',
       `--user-data-dir=${join(directory, `browser-${viewport}`)}`, `--window-size=${viewport}`, '--virtual-time-budget=30000', '--dump-dom',
       `http://127.0.0.1:${port}/`,
     ], { windowsHide: true, timeout: 75_000, maxBuffer: 3_000_000 });
     const match = stdout.match(/<pre id="lop-ui-test-result">([\s\S]*?)<\/pre>/);
-    assert.ok(match, `El navegador no terminó las comprobaciones: ${stdout.slice(-2500)}`);
+    assert.ok(match, `El navegador no terminó las comprobaciones: ${stdout.slice(-2500)}\n${stderr.slice(-2500)}`);
     const result = JSON.parse(match[1].replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&'));
     assert.equal(result.ok, true, result.error);
     assert.equal(result.unexpected.length, 0);
@@ -346,6 +347,6 @@ test('frontend: context selection, visible verification feedback, recovery and G
     await vite.close();
     const absolute = resolve(directory);
     if (!absolute.startsWith(`${resolve(tmpdir())}${sep}`) || !basename(absolute).startsWith('lop-frontend-test-')) throw new Error('Unexpected frontend test directory');
-    rmSync(absolute, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
+    await rm(absolute, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
 });
