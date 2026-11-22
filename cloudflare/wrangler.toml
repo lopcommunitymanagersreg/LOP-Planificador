@@ -1,0 +1,24 @@
+name = "lop-planificador"
+main = "worker.mjs"
+compatibility_date = "2026-11-21"
+workers_dev = true
+# Conservar GOOGLE_CLIENT_ID y GOOGLE_REDIRECT_URI configurados en el Worker.
+# GOOGLE_CLIENT_SECRET se administra exclusivamente como secreto de runtime.
+keep_vars = true
+
+[assets]
+directory = "../dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api", "/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "lop-planificador-db"
+database_id = "22d2a6c2-290c-4db5-9675-c21d73691731"
+migrations_dir = "migrations"
+
+# Declaracion local solamente. Bucket privado futuro; no habilitar r2.dev.
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "lop-planificador-media"

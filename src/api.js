@@ -19,5 +19,8 @@ export async function apiRequest(path, options = {}) {
     error.status = response.status;
     throw error;
   }
+  if (!['GET', 'HEAD'].includes((options.method || 'GET').toUpperCase())) {
+    globalThis.window?.dispatchEvent(new Event('lop:operation'));
+  }
   return payload;
 }

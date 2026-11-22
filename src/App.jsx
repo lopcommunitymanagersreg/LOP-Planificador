@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import AuthScreen from './AuthScreen.jsx';
+import ConsumptionBanner from './ConsumptionBanner.jsx';
 import facebookConnectionLogo from './assets/facebook-connection.svg';
 import instagramConnectionLogo from './assets/instagram-connection.svg';
 import youtubeConnectionLogo from './assets/youtube-connection.svg';
@@ -3212,7 +3213,7 @@ function App() {
           }
         }} />;
 
-  return content;
+  return <><ConsumptionBanner sessionKey={workspace?.user?.id} />{content}</>;
 }
 
 export default App;

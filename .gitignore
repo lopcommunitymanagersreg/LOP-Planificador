@@ -6,6 +6,9 @@ coverage/
 .nyc_output/
 .vite/
 .cache/
+.wrangler/
+.dev.vars
+.dev.vars.*
 .parcel-cache/
 .turbo/
 .npm/
@@ -122,3 +125,4 @@ temp/
 Thumbs.db
 Desktop.ini
 $RECYCLE.BIN/
+/Plan LOP Planificador2.pdf

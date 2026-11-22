@@ -7,10 +7,15 @@
     "node": ">=20"
   },
   "scripts": {
+    "start": "node server/production.js",
     "dev": "vite",
     "dev:full": "node server/dev.js",
     "server": "node -r ./server/load-env.cjs server/index.js",
     "build": "vite build",
+    "build:cloudflare": "npm run build",
+    "check:cloudflare": "node cloudflare/deployment-check.mjs",
+    "deploy:cloudflare": "npm run check:cloudflare && npx --yes wrangler@4 deploy --config cloudflare/wrangler.toml",
+    "test:cloudflare-deployment": "node cloudflare/deployment.test.mjs",
     "preview": "vite preview",
     "test": "node --test tests/backend.test.js tests/facebook.test.js tests/frontend.test.js tests/instagram.test.js tests/permissions.test.js tests/tiktok.test.js tests/workspace-selection.test.js tests/youtube.test.js"
   },
