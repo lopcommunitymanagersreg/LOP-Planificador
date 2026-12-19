@@ -141,7 +141,9 @@ export default function AuthScreen({ onAuthenticated }) {
     : isVerify
       ? `Enviamos un código a ${email}. Caduca en 10 minutos.`
       : isRecovery
-        ? 'Te enviaremos un código de un solo uso al correo de tu cuenta.'
+        ? methods.emailDelivery
+          ? 'Te enviaremos un código de un solo uso al correo de tu cuenta.'
+          : 'La recuperación requiere que el servicio de correo esté disponible.'
         : isReset
           ? 'Escribe el código enviado a tu correo y tu nueva contraseña.'
           : 'Accede a tus espacios y borradores de LOP Planificador.';
@@ -182,8 +184,8 @@ export default function AuthScreen({ onAuthenticated }) {
           <form className="auth-form" onSubmit={submit}>
             <label className="field-label" htmlFor="recovery-email">Correo electrónico</label>
             <input id="recovery-email" autoComplete="email" maxLength="254" onChange={(event) => setEmail(event.target.value)} required type="email" value={email} />
-            <button className="primary-button auth-submit" disabled={busy || !methods.emailDelivery} type="submit">{busy ? 'Enviando…' : 'Enviar código'}</button>
-            {!methods.emailDelivery && <p className="auth-hint">Configura SMTP para habilitar el envío real de correo.</p>}
+            <button className="primary-button auth-submit" disabled={busy || methodsLoading || !methods.emailDelivery} type="submit">{busy ? 'Enviando…' : 'Enviar código'}</button>
+            {!methods.emailDelivery && <p className="auth-hint" role="status">{methodsLoading ? 'Consultando disponibilidad del servicio de correo…' : 'El servicio de recuperación de contraseña aún no está disponible en el servidor.'}</p>}
           </form>
         )}
 
@@ -236,7 +238,7 @@ export default function AuthScreen({ onAuthenticated }) {
           )
         )}
 
-        {mode === 'login' && methods.emailDelivery && (
+        {mode === 'login' && (
           <button className="auth-text-button auth-recovery-link" onClick={() => { setMode('recovery'); setPassword(''); setError(''); setNotice(''); }} type="button">
             ¿Olvidaste tu contraseña?
           </button>
