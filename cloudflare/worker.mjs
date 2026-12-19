@@ -3,6 +3,7 @@ import { consumptionSnapshot } from './consumption.mjs';
 import { internalCounters, measuredDB } from './internal-consumption.mjs';
 import { mediaApi } from './media.mjs';
 import { beginGoogle, googleCallback, googleConfig, readCookie, cookie } from './google-oidc.mjs';
+import { accountAccess, authAvailability } from './auth-recovery.mjs';
 
 const json = (payload, status = 200, headers = {}) => new Response(JSON.stringify(payload), {
   status,
@@ -80,6 +81,9 @@ export default {
         if (!googleConfig(env, url.origin)) return json({ error: 'Google unavailable' }, 503);
         return await beginGoogle(request, env);
       }
+      if (['/api/auth/login', '/api/auth/password/recovery', '/api/auth/password/reset'].includes(url.pathname)) {
+        return await accountAccess(request, env, json);
+      }
       if (url.pathname === '/api/auth/logout') {
         if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, { Allow: 'POST' });
         if (origin !== url.origin) return json({ error: 'Origin required' }, 403);
@@ -90,8 +94,10 @@ export default {
       if (['/api/auth/methods', '/api/auth/session'].includes(url.pathname)) {
         if (request.method !== 'GET') return json({ error: 'Método no permitido.' }, 405, { Allow: 'GET' });
         if (url.pathname === '/api/auth/methods') {
-          // No anunciar proveedores que todavía no están implementados en Workers.
-          return json({ emailDelivery: false, google: googleConfig(env, url.origin) });
+          const availability = await authAvailability(env);
+          // Registration remains disabled until the original user data and its verification flow are migrated.
+          return json({ emailDelivery: availability.emailDelivery, google: googleConfig(env, url.origin),
+            ...(availability.emailDelivery ? { registration: false } : {}) });
         }
         return await session(request, env);
       }

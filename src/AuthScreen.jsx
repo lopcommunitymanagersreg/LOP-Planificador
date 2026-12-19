@@ -122,6 +122,7 @@ export default function AuthScreen({ onAuthenticated }) {
     }), 'login');
   };
 
+  const canRegister = methods.registration ?? methods.emailDelivery;
   const isRegister = mode === 'register';
   const isVerify = mode === 'verify';
   const isRecovery = mode === 'recovery';
@@ -217,10 +218,10 @@ export default function AuthScreen({ onAuthenticated }) {
               value={password}
             />
             {(isRegister || isReset) && <p className="auth-hint">Usa al menos 12 caracteres.</p>}
-            <button className="primary-button auth-submit" disabled={busy || (isRegister && !methods.emailDelivery)} type="submit">
+            <button className="primary-button auth-submit" disabled={busy || (isRegister && !canRegister)} type="submit">
               {busy ? 'Un momento…' : isRegister ? 'Crear cuenta' : isReset ? 'Cambiar contraseña' : 'Iniciar sesión'}
             </button>
-            {isRegister && !methods.emailDelivery && <p className="auth-hint">El registro requiere SMTP configurado para enviar el código de verificación.</p>}
+            {isRegister && !canRegister && <p className="auth-hint">El registro de nuevas cuentas aún no está disponible.</p>}
           </form>
         )}
 
@@ -255,7 +256,7 @@ export default function AuthScreen({ onAuthenticated }) {
         {mode === 'login' && (
           <p className="auth-switch">
             ¿Primera vez en LOP?{' '}
-            <button disabled={!methods.emailDelivery} onClick={() => { setMode('register'); setError(''); setNotice(''); }} type="button">
+            <button disabled={!canRegister} onClick={() => { setMode('register'); setError(''); setNotice(''); }} type="button">
               Crear cuenta con correo
             </button>
           </p>
@@ -274,6 +275,7 @@ export default function AuthScreen({ onAuthenticated }) {
               <>
                 {!methods.google && <p id="google-access-status" className="auth-support-note">{methodsError ? 'No se pudo consultar la disponibilidad de Google.' : 'El acceso con Google está pendiente de activar en el servidor.'}</p>}
                 {!methods.emailDelivery && <p className="auth-support-note">La creación de cuentas por correo y la recuperación de contraseña requieren habilitar el servicio de correo.</p>}
+                {methods.emailDelivery && !canRegister && <p className="auth-support-note">El registro de nuevas cuentas permanece pendiente de habilitación.</p>}
               </>
             )}
           </aside>
