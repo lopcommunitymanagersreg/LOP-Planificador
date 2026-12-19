@@ -88,8 +88,44 @@ export async function googleCallback(request, env) {
         grant_type: 'authorization_code', code_verifier: transaction.verifier }),
     });
     const claims = await verifyIdToken(tokens.id_token, env.GOOGLE_CLIENT_ID, transaction.nonce);
-    const user = await env.DB.prepare('SELECT id FROM users WHERE google_sub = ? AND email_verified = 1').bind(claims.sub).first();
-    if (!user) throw new Error('Authorized link required');
+    // Restore the original Express sign-in/registration behavior, but trust
+    // only Google's verified, cryptographically authenticated identity.
+    if (claims.email_verified !== true || typeof claims.email !== 'string' ||
+        claims.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) {
+      return redirect('/?auth=google-unverified', [clear]);
+    }
+    const email = claims.email.toLowerCase();
+    const linked = () => env.DB.prepare('SELECT id, email_verified FROM users WHERE google_sub = ?').bind(claims.sub).first();
+    let user = await linked();
+    if (!user) {
+      // Never attach Google to an existing account based on email alone.
+      const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ? COLLATE NOCASE').bind(email).first();
+      if (existing) return redirect('/?auth=google-link-required', [clear]);
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+      const name = typeof claims.name === 'string' && claims.name.trim()
+        ? claims.name.trim().slice(0, 80) : email;
+      let picture = null;
+      if (typeof claims.picture === 'string' && claims.picture.length <= 2048) {
+        try {
+          const url = new URL(claims.picture);
+          if (url.protocol === 'https:' && !url.username && !url.password &&
+              (url.hostname === 'googleusercontent.com' || url.hostname.endsWith('.googleusercontent.com'))) picture = url.href;
+        } catch {}
+      }
+      // Google-only accounts have no chosen password. auth-recovery rejects
+      // the explicit marker as a password hash; it may only be replaced by a
+      // separately completed, verified password recovery. Do not run scrypt
+      // to manufacture a password the user never requested.
+      await env.DB.prepare(`INSERT INTO users
+        (id, name, email, password_hash, email_verified, google_sub, google_picture)
+        VALUES (?, ?, ?, ?, 1, ?, ?) ON CONFLICT DO NOTHING`)
+        .bind(id, name, email, 'google-only:v1', claims.sub, picture).run();
+      // Unique email/id/google_sub constraints prevent duplicate or conflicting
+      // accounts even if two Google callbacks run at the same time.
+      user = await linked();
+      if (!user) return redirect('/?auth=google-link-required', [clear]);
+    }
+    if (Number(user.email_verified) !== 1) return redirect('/?auth=google-conflict', [clear]);
     const store = persistence(env.DB);
     const oldToken = readCookie(request, 'lop_session');
     if (oldToken) await store.revokeSession(oldToken);
