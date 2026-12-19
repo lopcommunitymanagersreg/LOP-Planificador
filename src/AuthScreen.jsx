@@ -28,17 +28,24 @@ export default function AuthScreen({ onAuthenticated }) {
     const query = new URLSearchParams(window.location.search);
     const authError = query.get('auth');
     if (authError) {
-      setError(authError === 'google-unverified'
-        ? 'Google no confirmó un correo verificado para esta cuenta.'
-        : authError === 'google-conflict'
-          ? 'Ese correo ya está vinculado a otra cuenta de Google.'
-          : authError === 'google-link-required'
-            ? 'Ya existe una cuenta con ese correo. Inicia sesión con correo y contraseña y vincula Google desde tu perfil.'
-            : authError === 'google-link-session-required'
-              ? 'La sesión venció durante la vinculación. Inicia sesión y vuelve a intentarlo.'
-            : authError === 'google-config-error'
-              ? 'Google rechazó la configuración OAuth. Verifica que el Client ID y el Client Secret correspondan al mismo cliente web.'
-            : 'No se pudo completar el inicio de sesión oficial de Google.');
+      const googleMessages = {
+        'google-unverified': 'Google no confirmó un correo verificado para esta cuenta.',
+        'google-conflict': 'La cuenta de Google tiene una vinculación que debe revisarse.',
+        'google-link-required': 'Ya existe una cuenta con ese correo. Inicia sesión con el método con que la creaste antes de vincular Google.',
+        'google-link-session-required': 'La sesión venció durante la vinculación. Inicia sesión y vuelve a intentarlo.',
+        'google-config-error': 'GOOGLE-03: Google rechazó las credenciales OAuth del servidor.',
+        'google-state-error': 'GOOGLE-01: No se pudo validar la sesión de retorno de Google. Inicia nuevamente desde este navegador.',
+        'google-transaction-error': 'GOOGLE-02: No se pudo procesar el retorno de Google en D1.',
+        'google-grant-error': 'GOOGLE-04: Google rechazó el código de autorización.',
+        'google-request-error': 'GOOGLE-05: Google no devolvió una autorización válida.',
+        'google-token-error': 'GOOGLE-06: No se pudo intercambiar la autorización con Google.',
+        'google-keys-error': 'GOOGLE-07: No se pudo obtener la clave pública de Google.',
+        'google-identity-error': 'GOOGLE-08: No se pudo verificar la identidad firmada de Google.',
+        'google-account-error': 'GOOGLE-09: No se pudo registrar o consultar la cuenta en D1.',
+        'google-session-error': 'GOOGLE-10: No se pudo crear la sesión de LOP Planificador.',
+        'google-cancelled': 'Cancelaste el inicio de sesión con Google.',
+      };
+      setError(googleMessages[authError] || 'No se pudo completar el inicio de sesión oficial de Google.');
       window.history.replaceState({}, '', window.location.pathname);
     }
     if (query.get('connection') === 'facebook-error') {

@@ -27,9 +27,22 @@ const decode = (value) => {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error('Invalid JWT');
   return Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 };
+class GoogleFlowError extends Error {
+  constructor(code) { super(code); this.code = code; }
+}
 async function providerJson(url, options = {}) {
   const response = await fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(10000) });
-  if (!response.ok) throw new Error('Provider unavailable');
+  if (!response.ok) {
+    if (url === 'https://oauth2.googleapis.com/token') {
+      let providerError;
+      try { providerError = (await response.json()).error; } catch {}
+      if (['invalid_client','unauthorized_client'].includes(providerError)) throw new GoogleFlowError('google-config-error');
+      if (providerError === 'invalid_grant') throw new GoogleFlowError('google-grant-error');
+      if (providerError === 'invalid_request') throw new GoogleFlowError('google-request-error');
+      throw new GoogleFlowError('google-token-error');
+    }
+    throw new GoogleFlowError('google-keys-error');
+  }
   return response.json();
 }
 export async function verifyIdToken(token, audience, nonce, now = Date.now()) {
@@ -38,10 +51,12 @@ export async function verifyIdToken(token, audience, nonce, now = Date.now()) {
   if (parts.length !== 3) throw new Error('Invalid JWT');
   const header = JSON.parse(new TextDecoder().decode(decode(parts[0])));
   if (header.alg !== 'RS256' || typeof header.kid !== 'string' || header.crit) throw new Error('Invalid JWT header');
-  const jwks = await providerJson('https://www.googleapis.com/oauth2/v3/certs');
+  let jwks;
+  try { jwks = await providerJson('https://www.googleapis.com/oauth2/v3/certs'); }
+  catch { throw new GoogleFlowError('google-keys-error'); }
   const keys = jwks.keys?.filter(key => key.kid === header.kid && key.kty === 'RSA'
     && (!key.use || key.use === 'sig') && (!key.alg || key.alg === 'RS256'));
-  if (keys?.length !== 1) throw new Error('Unknown signing key');
+  if (keys?.length !== 1) throw new GoogleFlowError('google-keys-error');
   const key = await crypto.subtle.importKey('jwk', keys[0], { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
   if (!await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, decode(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`))) throw new Error('Invalid signature');
   const claims = JSON.parse(new TextDecoder().decode(decode(parts[1])));
@@ -71,22 +86,27 @@ export async function beginGoogle(request, env) {
 }
 export async function googleCallback(request, env) {
   const clear = cookie(browserCookie, '', 0, callbackPath);
+  let step = 'google-state-error';
   try {
     const params = new URL(request.url).searchParams;
     const state = params.get('state'), browser = readCookie(request, browserCookie);
     if (!validToken(state) || !browser || params.getAll('state').length !== 1) throw new Error('Invalid state');
+    step = 'google-transaction-error';
     // DELETE RETURNING makes consumption atomic, including concurrent callbacks.
     const transaction = await env.DB.prepare(`DELETE FROM google_oidc_transactions
       WHERE state_hash = ? AND browser_hash = ? AND expires_at > ? RETURNING verifier, nonce`)
       .bind(await hashToken(state), await hashToken(browser), Date.now()).first();
-    if (!transaction || params.has('error') || params.getAll('code').length !== 1
-      || !params.get('code') || params.get('code').length > 4096) throw new Error('Invalid transaction');
+    if (!transaction) throw new GoogleFlowError('google-state-error');
+    if (params.get('error') === 'access_denied') throw new GoogleFlowError('google-cancelled');
+    if (params.has('error') || params.getAll('code').length !== 1 || !params.get('code') || params.get('code').length > 4096) throw new GoogleFlowError('google-request-error');
+    step = 'google-token-error';
     const tokens = await providerJson('https://oauth2.googleapis.com/token', {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ code: params.get('code'), client_id: env.GOOGLE_CLIENT_ID,
         client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: env.GOOGLE_REDIRECT_URI,
         grant_type: 'authorization_code', code_verifier: transaction.verifier }),
     });
+    step = 'google-identity-error';
     const claims = await verifyIdToken(tokens.id_token, env.GOOGLE_CLIENT_ID, transaction.nonce);
     // Restore the original Express sign-in/registration behavior, but trust
     // only Google's verified, cryptographically authenticated identity.
@@ -94,6 +114,7 @@ export async function googleCallback(request, env) {
         claims.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) {
       return redirect('/?auth=google-unverified', [clear]);
     }
+    step = 'google-account-error';
     const email = claims.email.toLowerCase();
     const linked = () => env.DB.prepare('SELECT id, email_verified FROM users WHERE google_sub = ?').bind(claims.sub).first();
     let user = await linked();
@@ -126,12 +147,16 @@ export async function googleCallback(request, env) {
       if (!user) return redirect('/?auth=google-link-required', [clear]);
     }
     if (Number(user.email_verified) !== 1) return redirect('/?auth=google-conflict', [clear]);
+    step = 'google-session-error';
     const store = persistence(env.DB);
     const oldToken = readCookie(request, 'lop_session');
     if (oldToken) await store.revokeSession(oldToken);
     const session = await store.createSession(user.id);
     return redirect('/', [clear, cookie('lop_session', session.token, sessionDurationMs / 1000)]);
-  } catch {
-    return redirect('/?auth=google-error', [clear]);
+  } catch (error) {
+    // Report only fixed diagnostic identifiers, never provider text, tokens, or identifiers.
+    const reason = error instanceof GoogleFlowError ? error.code : step;
+    console.warn('LOP OIDC:', reason);
+    return redirect('/?auth=' + reason, [clear]);
   }
 }
