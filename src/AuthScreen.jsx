@@ -39,13 +39,17 @@ export default function AuthScreen({ onAuthenticated }) {
         'google-grant-error': 'GOOGLE-04: Google rechazó el código de autorización.',
         'google-request-error': 'GOOGLE-05: Google no devolvió una autorización válida.',
         'google-token-error': 'GOOGLE-06: No se pudo intercambiar la autorización con Google.',
+        'google-token-transport': 'GOOGLE-06-A: La conexión HTTPS de Cloudflare con Google falló.',
+        'google-token-timeout': 'GOOGLE-06-T: Google no respondió dentro del tiempo permitido.',
+        'google-token-format': 'GOOGLE-06-J: Google no devolvió el token de identidad esperado.',
         'google-keys-error': 'GOOGLE-07: No se pudo obtener la clave pública de Google.',
         'google-identity-error': 'GOOGLE-08: No se pudo verificar la identidad firmada de Google.',
         'google-account-error': 'GOOGLE-09: No se pudo registrar o consultar la cuenta en D1.',
         'google-session-error': 'GOOGLE-10: No se pudo crear la sesión de LOP Planificador.',
         'google-cancelled': 'Cancelaste el inicio de sesión con Google.',
       };
-      setError(googleMessages[authError] || 'No se pudo completar el inicio de sesión oficial de Google.');
+      const tokenHttp = /^google-token-http-([345]\d{2})$/.exec(authError);
+      setError(tokenHttp ? 'GOOGLE-06-H' + tokenHttp[1] + ': El servidor de Google respondió HTTP ' + tokenHttp[1] + '.' : (googleMessages[authError] || 'No se pudo completar el inicio de sesión oficial de Google.'));
       window.history.replaceState({}, '', window.location.pathname);
     }
     if (query.get('connection') === 'facebook-error') {

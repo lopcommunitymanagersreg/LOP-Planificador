@@ -31,19 +31,46 @@ class GoogleFlowError extends Error {
   constructor(code) { super(code); this.code = code; }
 }
 async function providerJson(url, options = {}) {
-  const response = await fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(10000) });
-  if (!response.ok) {
-    if (url === 'https://oauth2.googleapis.com/token') {
-      let providerError;
-      try { providerError = (await response.json()).error; } catch {}
-      if (['invalid_client','unauthorized_client'].includes(providerError)) throw new GoogleFlowError('google-config-error');
-      if (providerError === 'invalid_grant') throw new GoogleFlowError('google-grant-error');
-      if (providerError === 'invalid_request') throw new GoogleFlowError('google-request-error');
-      throw new GoogleFlowError('google-token-error');
+  const tokenRequest = url === 'https://oauth2.googleapis.com/token';
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 20000);
+  try {
+    let response;
+    try {
+      response = await fetch(url, { ...options, redirect: 'manual', signal: controller.signal });
+    } catch {
+      throw new GoogleFlowError(tokenRequest
+        ? (timedOut ? 'google-token-timeout' : 'google-token-transport')
+        : 'google-keys-error');
     }
-    throw new GoogleFlowError('google-keys-error');
+    if (!response.ok) {
+      if (tokenRequest) {
+        let providerError;
+        try { providerError = (await response.json()).error; } catch {}
+        if (['invalid_client','unauthorized_client','deleted_client'].includes(providerError)) throw new GoogleFlowError('google-config-error');
+        if (providerError === 'invalid_grant') throw new GoogleFlowError('google-grant-error');
+        if (['invalid_request','unsupported_grant_type','invalid_scope','redirect_uri_mismatch'].includes(providerError)) throw new GoogleFlowError('google-request-error');
+        const status = response.status;
+        throw new GoogleFlowError(Number.isInteger(status) && status >= 300 && status <= 599
+          ? 'google-token-http-' + status : 'google-token-error');
+      }
+      throw new GoogleFlowError('google-keys-error');
+    }
+    try {
+      const result = await response.json();
+      if (!result || typeof result !== 'object' || (tokenRequest && typeof result.id_token !== 'string')) {
+        throw new GoogleFlowError(tokenRequest ? 'google-token-format' : 'google-keys-error');
+      }
+      return result;
+    } catch (error) {
+      if (error instanceof GoogleFlowError) throw error;
+      throw new GoogleFlowError(tokenRequest
+        ? (timedOut ? 'google-token-timeout' : 'google-token-format') : 'google-keys-error');
+    }
+  } finally {
+    clearTimeout(timeout);
   }
-  return response.json();
 }
 export async function verifyIdToken(token, audience, nonce, now = Date.now()) {
   if (typeof token !== 'string' || token.length > 20000) throw new Error('Invalid JWT');
@@ -99,12 +126,15 @@ export async function googleCallback(request, env) {
     if (!transaction) throw new GoogleFlowError('google-state-error');
     if (params.get('error') === 'access_denied') throw new GoogleFlowError('google-cancelled');
     if (params.has('error') || params.getAll('code').length !== 1 || !params.get('code') || params.get('code').length > 4096) throw new GoogleFlowError('google-request-error');
+    if (!validToken(transaction.verifier) || !validToken(transaction.nonce)) throw new GoogleFlowError('google-transaction-error');
     step = 'google-token-error';
+    // A serialized form body, not an object, is sent to Google's HTTPS endpoint.
+    const form = new URLSearchParams({ code: params.get('code'), client_id: env.GOOGLE_CLIENT_ID,
+      client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: env.GOOGLE_REDIRECT_URI,
+      grant_type: 'authorization_code', code_verifier: transaction.verifier }).toString();
     const tokens = await providerJson('https://oauth2.googleapis.com/token', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ code: params.get('code'), client_id: env.GOOGLE_CLIENT_ID,
-        client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: env.GOOGLE_REDIRECT_URI,
-        grant_type: 'authorization_code', code_verifier: transaction.verifier }),
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' },
+      body: form,
     });
     step = 'google-identity-error';
     const claims = await verifyIdToken(tokens.id_token, env.GOOGLE_CLIENT_ID, transaction.nonce);
