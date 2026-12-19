@@ -81,7 +81,7 @@ export default {
         if (!googleConfig(env, url.origin)) return json({ error: 'Google unavailable' }, 503);
         return await beginGoogle(request, env);
       }
-      if (['/api/auth/login', '/api/auth/password/recovery', '/api/auth/password/reset'].includes(url.pathname)) {
+      if (['/api/auth/login', '/api/auth/password/recovery', '/api/auth/password/reset', '/api/auth/register', '/api/auth/verification/send', '/api/auth/verify-email'].includes(url.pathname)) {
         return await accountAccess(request, env, json);
       }
       if (url.pathname === '/api/auth/logout') {
@@ -95,9 +95,7 @@ export default {
         if (request.method !== 'GET') return json({ error: 'Método no permitido.' }, 405, { Allow: 'GET' });
         if (url.pathname === '/api/auth/methods') {
           const availability = await authAvailability(env);
-          // Registration remains disabled until the original user data and its verification flow are migrated.
-          return json({ emailDelivery: availability.emailDelivery, google: googleConfig(env, url.origin),
-            ...(availability.emailDelivery ? { registration: false } : {}) });
+          return json({ emailDelivery: availability.emailDelivery, google: googleConfig(env, url.origin), registration: availability.registration });
         }
         return await session(request, env);
       }

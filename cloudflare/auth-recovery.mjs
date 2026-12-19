@@ -40,12 +40,21 @@ async function authSchemaReady(env) {
   } catch { return false; }
 }
 
-export async function authAvailability(env) {
-  const ready = await authSchemaReady(env);
-  return { passwordLogin: ready, emailDelivery: ready && Boolean(smtpConfig(env)), registration: false };
+async function registrationSchemaReady(env) {
+  try {
+    const result = await env.DB.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE type='table' AND name='auth_registration_pending'").first();
+    return Number(result?.n) === 1;
+  } catch { return false; }
 }
 
-async function mailRecovery(config, to, code) {
+export async function authAvailability(env) {
+  const ready = await authSchemaReady(env);
+  const emailDelivery = ready && Boolean(smtpConfig(env));
+  return { passwordLogin: ready, emailDelivery, registration: emailDelivery && await registrationSchemaReady(env) };
+}
+
+async function mailRecovery(config, to, code, purpose = 'password_reset') {
+  const verification = purpose === 'verify_email';
   if (!emailAddress(to) || !/^\d{6}$/.test(code)) throw new Error('Invalid mail');
   const { connect } = await import('cloudflare:sockets');
   const socket = connect({ hostname: 'smtp.gmail.com', port: 465 }, { secureTransport: 'on' });
@@ -99,14 +108,14 @@ async function mailRecovery(config, to, code) {
     const message = [
       'From: LOP Planificador <' + config.from + '>',
       'To: <' + to + '>',
-      'Subject: Codigo para recuperar tu contrasena de LOP Planificador',
+      'Subject: ' + (verification ? 'Codigo para verificar tu cuenta de LOP Planificador' : 'Codigo para recuperar tu contrasena de LOP Planificador'),
       'Date: ' + new Date().toUTCString(),
       'Message-ID: <' + randomBytes(16).toString('hex') + '@lop-planificador.lopcm.workers.dev>',
       'MIME-Version: 1.0',
       'Content-Type: text/plain; charset=UTF-8',
       'Content-Transfer-Encoding: 7bit',
       '',
-      'Tu codigo para cambiar tu contrasena es: ' + code,
+      (verification ? 'Tu codigo para verificar tu correo es: ' : 'Tu codigo para cambiar tu contrasena es: ') + code,
       'Vence en 10 minutos.',
       'Si no solicitaste este codigo, ignora el mensaje.',
       '.',
@@ -188,6 +197,104 @@ async function verifyPassword(password, encoded) {
 
 const validPassword = value => typeof value === 'string' && value.length >= 12 && value.length <= 128;
 
+const registrationCookie = '__Secure-lop_registration';
+const registrationPath = '/api/auth';
+const registrationTime = 600000;
+const newCode = () => String(randomInt(0, 1000000)).padStart(6, '0');
+const codeID = () => randomBytes(16).toString('hex');
+const registrationMAC = (env, tokenHash, id, code) => mac(env, 'verify_email', tokenHash, id, code);
+
+async function registrationAccess(request, env, json, body, email) {
+  const db = env.DB;
+  const smtp = smtpConfig(env);
+  if (!smtp || !(await registrationSchemaReady(env))) return json({ error: 'El registro requiere un servicio de correo real habilitado.' }, 503);
+  const route = new URL(request.url).pathname;
+  const now = Date.now();
+  const existing = () => db.prepare('SELECT id FROM users WHERE email = ? COLLATE NOCASE').bind(email).first();
+  const conflict = () => json({ error: 'Ya existe una cuenta con ese correo. Inicia sesión con el método que utilizaste al crearla.' }, 409);
+  const pause = () => json({ error: 'Espera antes de solicitar otro código.' }, 429);
+  const sendAllowed = async () => !(await rateLimit(request, env, email, 'registration-mail', { ipMinutes:60, ipMax:8, emailMinutes:60, emailMax:4 }))
+    && !(await limited(db, mac(env, 'smtp-global'), 60, 100, now))
+    && !(await limited(db, mac(env, 'registration-mail-day'), 1440, 100, now));
+
+  if (route === '/api/auth/register') {
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name || name.length > 80 || /[\x00-\x1f\x7f]/.test(name) || !validPassword(body.password)) {
+      return json({ error: 'Ingresa un nombre y una contraseña de 12 a 128 caracteres.' }, 400);
+    }
+    if (await existing()) return conflict();
+    if (!(await sendAllowed())) return pause();
+    const token = randomBytes(32).toString('base64url');
+    const tokenHash = mac(env, 'registration-browser', token);
+    const id = codeID(), code = newCode();
+    const passwordHash = await hashPassword(body.password);
+    const previous = readCookie(request, registrationCookie);
+    // Pending registrations are separate from users. An unverified request
+    // cannot reserve, overwrite or link a real Google/email account.
+    if (previous) await db.prepare('DELETE FROM auth_registration_pending WHERE token_hash=?').bind(mac(env, 'registration-browser', previous)).run();
+    await db.prepare('DELETE FROM auth_registration_pending WHERE token_hash IN (SELECT token_hash FROM auth_registration_pending WHERE expires_at <= ? LIMIT 50)').bind(now).run();
+    await db.prepare(`INSERT INTO auth_registration_pending
+      (token_hash, email, name, password_hash, code_id, code_hash, requested_at, expires_at, attempts)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`)
+      .bind(tokenHash, email, name, passwordHash, id, registrationMAC(env, tokenHash, id, code), now, now + registrationTime).run();
+    try { await mailRecovery(smtp, email, code, 'verify_email'); }
+    catch {
+      await db.prepare('DELETE FROM auth_registration_pending WHERE token_hash=? AND code_id=?').bind(tokenHash,id).run();
+      return json({ error: 'No se pudo enviar el correo de verificación. Inténtalo nuevamente.' }, 503);
+    }
+    return json({ message: 'Enviamos un código de verificación a tu correo.' }, 201,
+      { 'Set-Cookie':cookie(registrationCookie, token, 1800, registrationPath) });
+  }
+
+  const token = readCookie(request, registrationCookie);
+  if (!token) return json({ error: 'La solicitud de registro venció. Vuelve a crear la cuenta.' },400);
+  const tokenHash = mac(env, 'registration-browser', token);
+  if (route === '/api/auth/verification/send') {
+    if (await existing()) return conflict();
+    if (!(await sendAllowed())) return pause();
+    const id = codeID(), code = newCode();
+    const updated = await db.prepare(`UPDATE auth_registration_pending
+      SET code_id=?, code_hash=?, requested_at=?, expires_at=?, attempts=0
+      WHERE token_hash=? AND email=? COLLATE NOCASE AND expires_at>? AND requested_at<=? RETURNING email`)
+      .bind(id, registrationMAC(env, tokenHash, id, code), now, now+registrationTime, tokenHash, email, now, now-60000).first();
+    if (!updated) return json({ error: 'Espera un minuto o reinicia el registro si venció.' }, 400);
+    try { await mailRecovery(smtp, email, code, 'verify_email'); }
+    catch { return json({ error: 'No se pudo enviar el correo. Inténtalo nuevamente.' }, 503); }
+    return json({ message: 'Enviamos un código de verificación a tu correo.' },200,
+      { 'Set-Cookie':cookie(registrationCookie, token, 1800, registrationPath) });
+  }
+
+  if (route === '/api/auth/verify-email') {
+    if (typeof body.code !== 'string' || !/^\d{6}$/.test(body.code)) return json({ error: invalidCode },400);
+    if (await rateLimit(request,env,email,'verify-registration',{ipMinutes:15,ipMax:20,emailMinutes:15,emailMax:10})) return json({error:invalidCode},400);
+    if (await existing()) return conflict();
+    const row = await db.prepare(`UPDATE auth_registration_pending SET attempts=attempts+1
+      WHERE token_hash=? AND email=? COLLATE NOCASE AND expires_at>? AND attempts<5
+      RETURNING code_id, code_hash`).bind(tokenHash,email,now).first();
+    if (!row || !/^[a-f0-9]{64}$/.test(row.code_hash) ||
+        !timingSafeEqual(Buffer.from(row.code_hash,'hex'),Buffer.from(registrationMAC(env, tokenHash, row.code_id, body.code),'hex'))) return json({error:invalidCode},400);
+    const newId = codeID();
+    const results = await db.batch([
+      db.prepare(`INSERT INTO users (id,name,email,password_hash,email_verified)
+        SELECT ?,name,email,password_hash,1 FROM auth_registration_pending
+        WHERE token_hash=? AND email=? COLLATE NOCASE AND code_id=? AND code_hash=? AND expires_at>?
+        ON CONFLICT DO NOTHING RETURNING id,name,email`)
+        .bind(newId,tokenHash,email,row.code_id,row.code_hash,Date.now()),
+      db.prepare(`DELETE FROM auth_registration_pending WHERE token_hash=? AND code_id=?
+        AND EXISTS (SELECT 1 FROM users WHERE id=?)`).bind(tokenHash,row.code_id,newId),
+    ]);
+    const user = results[0]?.results?.[0];
+    if (!user) return (await existing()) ? conflict() : json({error:invalidCode},400);
+    const store = persistence(db);
+    const old = readCookie(request,'lop_session');
+    if (old) await store.revokeSession(old);
+    const session = await store.createSession(user.id);
+    return json({user:{id:user.id,name:user.name,email:user.email,image:null}},200,
+      {'Set-Cookie':cookie('lop_session',session.token,sessionDurationMs/1000)});
+  }
+  return json({error:'Ruta API no encontrada.'},404);
+}
+
 export async function accountAccess(request, env, json) {
   const origin = new URL(request.url).origin;
   const route = new URL(request.url).pathname;
@@ -198,6 +305,9 @@ export async function accountAccess(request, env, json) {
   const email = normalized(body?.email);
   if (!body || !emailAddress(email)) return json({ error: 'Ingresa un correo válido.' }, 400);
   const db = env.DB;
+  if (['/api/auth/register','/api/auth/verification/send','/api/auth/verify-email'].includes(route)) {
+    return await registrationAccess(request, env, json, body, email);
+  }
 
   if (route === '/api/auth/login') {
     if (typeof body.password !== 'string' || !body.password || body.password.length > 128) return json({ error: 'Correo o contraseña incorrectos.' }, 400);
