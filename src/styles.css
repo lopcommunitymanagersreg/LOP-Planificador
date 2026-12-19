@@ -754,3 +754,32 @@ h2 { color: #203f51; font-size: 16px; letter-spacing: -.02em; }
 @media (max-width: 480px) {
   .auth-card { padding: 28px 22px; }
 }
+
+/* Acceso definitivo: dos columnas en escritorio, flujo vertical en móvil. */
+.auth-support { color: var(--muted); font-size: 13px; line-height: 1.55; }
+.auth-support:empty { display: none; }
+.auth-support-note { margin: 0; }
+.auth-support-note + .auth-support-note { margin-top: 14px; }
+.auth-card--login .auth-support { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 22px; }
+.auth-card--login .auth-brand { margin-bottom: 24px; }
+.auth-card--login .google-auth-button { width: 100%; }
+.auth-card--login .google-auth-button:disabled { opacity: .64; cursor: not-allowed; }
+@media (min-width: 780px) {
+  .auth-card--login {
+    width: min(100%, 980px);
+    display: grid;
+    grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+    grid-template-areas: "heading form" "support form";
+    grid-template-rows: auto 1fr;
+    column-gap: clamp(28px, 4vw, 54px);
+    row-gap: 12px;
+    align-items: start;
+    padding: clamp(32px, 4vw, 48px);
+  }
+  .auth-card--login .auth-heading { grid-area: heading; min-width: 0; }
+  .auth-card--login .auth-heading h1 { font-size: clamp(30px, 3.1vw, 42px); }
+  .auth-card--login .auth-description { max-width: 35ch; margin-bottom: 0; }
+  .auth-card--login .auth-main { grid-area: form; min-width: 0; border-left: 1px solid var(--line); padding-left: clamp(28px, 4vw, 54px); align-self: center; }
+  .auth-card--login .auth-support { grid-area: support; margin-top: 0; max-width: 35ch; }
+  .auth-card--login .auth-switch { margin-top: 16px; }
+}

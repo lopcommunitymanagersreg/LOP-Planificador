@@ -13,6 +13,7 @@ export default function AuthScreen({ onAuthenticated }) {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [methodsError, setMethodsError] = useState('');
+  const [methodsLoading, setMethodsLoading] = useState(true);
 
   useEffect(() => {
     const logoutNotice = window.sessionStorage.getItem('lop-logout-notice');
@@ -22,7 +23,8 @@ export default function AuthScreen({ onAuthenticated }) {
     }
     apiRequest('/auth/methods')
       .then(setMethods)
-      .catch((requestError) => setMethodsError(requestError.message));
+      .catch((requestError) => setMethodsError(requestError.message))
+      .finally(() => setMethodsLoading(false));
     const query = new URLSearchParams(window.location.search);
     const authError = query.get('auth');
     if (authError) {
@@ -142,7 +144,7 @@ export default function AuthScreen({ onAuthenticated }) {
         ? 'Te enviaremos un código de un solo uso al correo de tu cuenta.'
         : isReset
           ? 'Escribe el código enviado a tu correo y tu nueva contraseña.'
-          : 'Accede a tu espacio y a tus borradores guardados en este equipo.';
+          : 'Accede a tus espacios y borradores de LOP Planificador.';
 
   const submit = isRegister ? submitRegistration
     : isVerify ? submitVerification
@@ -151,7 +153,8 @@ export default function AuthScreen({ onAuthenticated }) {
 
   return (
     <main className="auth-page">
-      <section className="auth-card" aria-labelledby="auth-title">
+      <section className={`auth-card${mode === 'login' ? ' auth-card--login' : ''}`} aria-labelledby="auth-title">
+        <div className="auth-heading">
         <div className="auth-brand" aria-label="LOP Planificador">
           <span className="brand-mark">L</span>
           <span className="brand-copy"><strong>LOP</strong><small>PLANIFICADOR</small></span>
@@ -159,7 +162,9 @@ export default function AuthScreen({ onAuthenticated }) {
         <p className="eyebrow">{isEmailCodeFlow ? 'SEGURIDAD DEL CORREO' : 'ESPACIO PERSONAL'}</p>
         <h1 id="auth-title">{title}</h1>
         <p className="auth-description">{description}</p>
+        </div>
 
+        <div className="auth-main">
         {methodsError && <p className="auth-error" role="alert">{methodsError}</p>}
         {error && <p className="auth-error" role="alert">{error}</p>}
         {notice && <p className="auth-success" role="status">{notice}</p>}
@@ -217,24 +222,24 @@ export default function AuthScreen({ onAuthenticated }) {
           </form>
         )}
 
-        {mode === 'login' && methods.google && (
-          <a className="google-auth-button" href="/api/auth/google">
-            <GoogleMark />
-            Continuar con Google
-          </a>
+        {mode === 'login' && (
+          methods.google ? (
+            <a className="google-auth-button" href="/api/auth/google">
+              <GoogleMark />
+              Continuar con Google
+            </a>
+          ) : (
+            <button className="google-auth-button" type="button" disabled aria-describedby="google-access-status">
+              <GoogleMark />
+              Continuar con Google
+            </button>
+          )
         )}
 
         {mode === 'login' && methods.emailDelivery && (
           <button className="auth-text-button auth-recovery-link" onClick={() => { setMode('recovery'); setPassword(''); setError(''); setNotice(''); }} type="button">
             ¿Olvidaste tu contraseña?
           </button>
-        )}
-
-        {!methods.emailDelivery && mode === 'login' && (
-          <p className="auth-local-note">El envío de verificación y recuperación no está configurado. Google aparece únicamente si se configura OAuth oficial.</p>
-        )}
-        {!methods.google && !methodsError && mode === 'login' && (
-          <p className="auth-hint auth-provider-note">El inicio con Google estará disponible al configurar credenciales OAuth oficiales.</p>
         )}
 
         {(mode === 'register' || isRecovery || isReset) && (
@@ -258,7 +263,20 @@ export default function AuthScreen({ onAuthenticated }) {
             <button onClick={() => { setMode('login'); setCode(''); setError(''); setNotice(''); }} type="button">Volver al inicio de sesión</button>
           </p>
         )}
-        <p className="auth-local-note">No hay autenticaciones simuladas. Los servicios de correo y Google solo se muestran activos cuando se configuran credenciales reales.</p>
+        </div>
+        {mode === 'login' && (
+          <aside className="auth-support" aria-label="Disponibilidad del acceso">
+            {methodsLoading ? (
+              <p id="google-access-status" className="auth-support-note" role="status">Consultando disponibilidad del acceso…</p>
+            ) : (
+              <>
+                {!methods.google && <p id="google-access-status" className="auth-support-note">{methodsError ? 'No se pudo consultar la disponibilidad de Google.' : 'El acceso con Google está pendiente de activar en el servidor.'}</p>}
+                {!methods.emailDelivery && <p className="auth-support-note">La creación de cuentas por correo y la recuperación de contraseña requieren habilitar el servicio de correo.</p>}
+              </>
+            )}
+          </aside>
+        )}
+        {mode !== 'login' && <p className="auth-local-note">Los servicios de correo y Google solo se habilitan con credenciales reales.</p>}
       </section>
     </main>
   );

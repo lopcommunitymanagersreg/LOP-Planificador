@@ -25,6 +25,6 @@ test('banner renders both halves, all metrics, provenance, missing data, timesta
   assert.match(populated, /Parcial/);
   assert.match(populated, /2026/);
   const css = readFileSync('src/consumption.css', 'utf8');
-  assert.match(css, /overflow-x: auto/);
+  assert.doesNotMatch(css, /overflow-x:\s*auto|min-width:\s*2000px/);
   assert.match(css, /minmax\(0, 1fr\) minmax\(0, 1fr\)/);
 });
