@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 
 const callback = 'https://lop-planificador.lopcm.workers.dev/api/auth/google/callback';
 const configPath = 'cloudflare/wrangler.toml';
+const googleOnly = process.argv.includes('--google-only');
 const database = 'lop-planificador-db';
 const start = Date.now();
 let stage = 'Preparando credenciales';
@@ -45,7 +46,8 @@ try {
   }
   const local = fs.existsSync('.env') ? parseEnv(fs.readFileSync('.env','utf8')) : {};
   const env = { ...local };
-  for (const name of ['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REDIRECT_URI','SMTP_HOST','SMTP_PORT','SMTP_USER','SMTP_PASSWORD','SMTP_FROM']) {
+  const names = googleOnly ? ['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET'] : ['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REDIRECT_URI','SMTP_HOST','SMTP_PORT','SMTP_USER','SMTP_PASSWORD','SMTP_FROM'];
+  for (const name of names) {
     if (!env[name] && process.env[name]) env[name] = process.env[name];
   }
   const present = name => typeof env[name] === 'string' && !!env[name].trim() && !/^(your[-_]|example|changeme|replace[-_]|tu[-_])/i.test(env[name].trim());
@@ -62,6 +64,20 @@ try {
     console.log('Google: credenciales existentes listas para el destino definitivo.');
   } else console.log('Google: falta un cliente OAuth web válido: ' + (googleMissing.join(', ') || 'GOOGLE_CLIENT_ID'));
 
+  if (googleOnly) {
+    if (!values.GOOGLE_CLIENT_ID) throw Error('No se encontraron las credenciales de Google en .env ni en el entorno. No se modificó Cloudflare.');
+    stage = 'Activando exclusivamente Google en el Worker real';
+    await wrangler(['secret','bulk'], JSON.stringify(values), true);
+    console.log('Google: configuración aplicada sin mostrar valores secretos.');
+    stage = 'Consultando disponibilidad publicada';
+    const response = await fetch('https://lop-planificador.lopcm.workers.dev/api/auth/methods', { cache:'no-store', signal:AbortSignal.timeout(10000) });
+    if (!response.ok) throw Error('No se pudo confirmar la disponibilidad del Worker.');
+    const result = await response.json();
+    console.log('Botón Google: ' + (result.google === true ? 'HABILITADO POR EL SERVIDOR' : 'AÚN NO HABILITADO'));
+    console.log('Callback HTTPS que debe estar autorizado en el cliente web de Google: ' + callback);
+    console.log('No se modificaron D1, usuarios, contraseñas ni configuración de correo.');
+    if (result.google !== true) throw Error('El servidor aún no reconoce la configuración Google.');
+  } else {
   if (!mailMissing.length && env.SMTP_HOST.trim().toLowerCase() === 'smtp.gmail.com' && ['465','587'].includes(env.SMTP_PORT.trim())) {
     const sender = /<([^<>]+)>$/.exec(env.SMTP_FROM.trim())?.[1] || env.SMTP_FROM.trim();
     if (sender.trim().toLowerCase() === env.SMTP_USER.trim().toLowerCase() && !/[\r\n]/.test(env.SMTP_FROM)) {
@@ -107,6 +123,7 @@ try {
   const result = await response.json();
   console.log('Disponibilidad publicada: ' + JSON.stringify({ google: result.google === true, emailDelivery: result.emailDelivery === true }));
   if (!response.ok) throw Error('La consulta al Worker no fue correcta.');
+  }
 } catch (error) {
   console.error('CONFIGURACIÓN INCOMPLETA: ' + error.message);
   process.exitCode = 1;
